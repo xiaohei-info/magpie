@@ -126,6 +126,19 @@ ties. Family changes keep a matching style where possible, otherwise the
 nearest regular face; named variable instances are offered without arbitrary
 axis controls.
 
+### Recent-call bodies
+
+`providersState` in [`providers.go`](../../internal/gui/providers.go) sends
+recent-call metadata without request or response bodies, including after
+provider writes. Opening a recent call on Gateway fetches its captured
+previews from `GET /api/gateway/call`, identified by its time, agent and
+model. The route uses the same management-page authentication; it does not
+fetch S3 or change capture, export or archival. A call evicted from the
+gateway's 40-call ring returns 404. The page keeps fetched bodies in memory
+while their calls remain in the list, preserves them across summary
+refreshes, and offers a retry after a failed read. See
+`TestRecentCallBodiesOnDemand` and `recent-call-bodies.test.cjs`.
+
 ### Shared UI rules
 
 - Settings' search-provider picker offers **Off**, saved as `searcher: "off"`. Its help explains API-only search and suppresses provider fallback/own-search hints while off; the search priority row is hidden because no provider competes with the APIs. See [gateway search behavior](gateway-routing.md#turning-provider-search-off), [`renderSearcher`](../../internal/gui/assets/app.js), `TestSettingsSearchProviderOff` and `searcher-pick.test.cjs`.

@@ -740,6 +740,9 @@ func providersState() providersJSON {
 	if gw := served.Load(); gw != nil {
 		s.Gateway.Running, s.Gateway.Mine, s.Gateway.Window = true, true, true
 		s.Gateway.Calls = gw.Recent()
+		for i := range s.Gateway.Calls {
+			s.Gateway.Calls[i].RequestBody, s.Gateway.Calls[i].ResponseBody = "", ""
+		}
 		s.Gateway.Lanes = gw.Lanes()
 	} else {
 		o := gateway.ServedBy()
@@ -818,6 +821,26 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			provider.FetchNew(8 * time.Second)
 		}
 		writeJSON(rw, providersState())
+	})
+	// Recent-call bodies are read only when their row is opened, not with
+	// every Providers or Gateway refresh. The ring may have moved on by then.
+	mux.HandleFunc("GET /api/gateway/call", func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Cache-Control", "no-store")
+		q := r.URL.Query()
+		if gw := served.Load(); gw != nil {
+			for _, c := range gw.Recent() {
+				if c.Time.Format(time.RFC3339Nano) == q.Get("time") && c.Agent == q.Get("agent") && c.Model == q.Get("model") {
+					writeJSON(rw, map[string]any{
+						"requestBody": c.RequestBody, "responseBody": c.ResponseBody,
+						"requestTruncated": c.RequestTruncated, "responseTruncated": c.ResponseTruncated,
+					})
+					return
+				}
+			}
+		}
+		rw.Header().Set("Content-Type", "application/json")
+		rw.WriteHeader(http.StatusNotFound)
+		writeJSON(rw, map[string]string{"error": "This request is no longer in the recent calls."})
 	})
 	// the order the Providers tab lists them in, which is the order they
 	// are tried in too (#499)
