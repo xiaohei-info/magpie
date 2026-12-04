@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -284,5 +285,37 @@ func TestAgyThirdPartyQuotaThroughThePlugin(t *testing.T) {
 	}
 	if claude != 1 || other != 1 {
 		t.Fatalf("the vendor was asked for Claude %d times and the other model %d, want once each", claude, other)
+	}
+}
+
+func TestAgyTuiThirdPartyQuotaRestsOnlyTheModel(t *testing.T) {
+	for _, said := range []string{
+		"agy answered nothing:\n⚠ " + agyThirdPartyNotice + "\nError ID: 42951911-bb95-4c94-a7c9-3dbedbdca2cd-1",
+		"agy bridge: Antigravity quota reached: " + agyThirdPartyNotice,
+	} {
+		fresh(t)
+		acct := func(model string) candidate {
+			return candidate{p: provider.PluginForTest("agy-tui", "agy-tui"), model: model, rest: "agy-tui"}
+		}
+		opus, gemini := acct("claude-opus-5-5"), acct("gemini-4-hydrogen")
+		body, _ := json.Marshal(map[string]any{"error": map[string]any{"type": "agy_tui_error", "message": said}})
+		r := (&Server{}).restAfter(opus, http.StatusOK, http.Header{}, body)
+		if r.Why != failQuota || r.Key != opus.restID() || r.Model != opus.model {
+			t.Fatalf("%q rested %+v, want the model %s", said, r, opus.restID())
+		}
+		if d := time.Until(r.Until); r.By != "resets" || d < agyThirdPartyReset-time.Minute || d > agyThirdPartyReset {
+			t.Fatalf("%q: Opus rests %v by %q, not the %v the notice says", said, d, r.By, agyThirdPartyReset)
+		}
+		if r, ok := restingOf(gemini); ok {
+			t.Fatalf("Gemini rests with Claude's pool on agy-tui: %+v", r)
+		}
+		if _, _, held := timedHeld([]candidate{gemini}); held {
+			t.Fatal("Gemini on agy-tui is answered Claude's 429 from the rest")
+		}
+	}
+
+	tui := provider.PluginForTest("agy-tui", "agy-tui")
+	if !googleSuspended(tui, http.StatusForbidden, []byte(`{"error":{"message":"This service has been disabled in this account for violation of Terms of Service."}}`)) {
+		t.Fatal("googleSuspended(agy-tui) = false, want true")
 	}
 }

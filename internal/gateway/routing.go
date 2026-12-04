@@ -898,17 +898,18 @@ func googleSuspended(p provider.Provider, status int, body []byte) bool {
 
 // googleSignIn says p is signed in to Google's Code Assist with a Google
 // account: the built-in Antigravity or Gemini CLI account, or the
-// community plugin's that does the same, the Antigravity plugin's (OAuth)
-// or agy-cli's (Google's own agy program). A plugin account's Agent is
-// "plugin", so a suspended plugin account was read as an unknown failure
-// and asked again every few minutes (plugins#1148).
+// community plugin's that does the same, the Antigravity plugin's (OAuth),
+// agy-cli's, or agy-tui's (Google's own agy program). A plugin account's
+// Agent is "plugin", so a suspended plugin account was read as an unknown
+// failure and asked again every few minutes (plugins#1148), and an agy-tui
+// third-party quota refusal rested the whole account instead of the model.
 func googleSignIn(p provider.Provider) bool {
 	switch accountAgent(p) {
 	case "antigravity", "gemini":
 		return true
 	}
 	switch p.PluginProvider() {
-	case "antigravity", "agy-cli":
+	case "antigravity", "agy-cli", "agy-tui":
 		return true
 	}
 	return false
