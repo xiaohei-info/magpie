@@ -370,3 +370,62 @@ func TestAgyTUIQuotaThroughThePlugin(t *testing.T) {
 		t.Fatalf("the vendor was asked for Claude %d times and the other model %d, want once each", claude, other)
 	}
 }
+
+// #8977 (agy-tui 0.1.85, magpie 0.1.6649): newer agy words the same
+// third-party notice "⚠ 5-hour third-party usage limit reached. Switch to
+// Gemini models or wait for your limit to reset. Resets in 4h57m56s." The
+// quota words didn't match it, so the 429 rested the whole account, and
+// Gemini on it was answered the stored 429 in 1 to 3 ms until the reset.
+const agyUsageLimitNotice = "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h57m56s."
+
+const agyUsageLimitReset = 4*time.Hour + 57*time.Minute + 56*time.Second
+
+func TestAgyTUIUsageLimitRestsTheModelNotTheAccount(t *testing.T) {
+	if got := resetsAfter([]byte(agyUsageLimitNotice)); got != agyUsageLimitReset {
+		t.Fatalf("the notice's reset reads %v, want %v", got, agyUsageLimitReset)
+	}
+	for name, said := range map[string]string{
+		"plain":   agyUsageLimitNotice,
+		"relayed": "agy-tui: Antigravity quota reached: " + agyUsageLimitNotice,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fresh(t)
+			acct := func(model string) candidate {
+				return candidate{p: provider.PluginForTest("agy-tui", "agy-tui"), model: model, rest: "agy-tui"}
+			}
+			opus, neon := acct("claude-opus-5-5"), acct("gemini-4-neon")
+			r := (&Server{}).restAfter(opus, http.StatusTooManyRequests, http.Header{"Retry-After": {"17876"}}, []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"`+said+`"}}`))
+			if r.Why != failQuota || r.Key != opus.restID() || r.Model != opus.model {
+				t.Fatalf("rest: %+v, want the model %s", r, opus.restID())
+			}
+			if d := time.Until(r.Until); r.By != "resets" || d < agyUsageLimitReset-time.Minute || d > agyUsageLimitReset {
+				t.Fatalf("Opus rests %v by %q, not the %v the notice says", d, r.By, agyUsageLimitReset)
+			}
+			if r, ok := restingOf(neon); ok {
+				t.Fatalf("Gemini 4 Neon rests with Opus's pool: %+v", r)
+			}
+			if _, _, held := timedHeld([]candidate{neon}); held {
+				t.Fatal("Gemini 4 Neon is answered Opus's 429 from the rest")
+			}
+		})
+	}
+}
+
+// The same words from a relay (a key, not a Google sign-in) rest the model
+// on that key only when the plugin's frame names them (agyBridgeQuota).
+func TestAgyUsageLimitFromRelayRestsTheModelOnTheKey(t *testing.T) {
+	fresh(t)
+	key := func(model string) candidate {
+		return candidate{p: provider.Provider{Name: "relay"}, model: model, rest: "relay"}
+	}
+	body := func(said string) []byte {
+		return []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"` + said + `"}}`)
+	}
+	r := (&Server{}).restAfter(key("claude-opus-5-5"), http.StatusTooManyRequests, http.Header{}, body("agy-tui: Antigravity quota reached: "+agyUsageLimitNotice))
+	if r.Model != "claude-opus-5-5" {
+		t.Fatalf("a relayed notice rested %+v, want the model", r)
+	}
+	if r := (&Server{}).restAfter(key("claude-opus-5-5"), http.StatusTooManyRequests, http.Header{}, body(agyUsageLimitNotice)); r.Model != "" {
+		t.Fatalf("the bare notice from a plain key rested the model %+v; only a Google sign-in's is read as a pool's", r)
+	}
+}
